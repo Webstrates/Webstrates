@@ -58,7 +58,7 @@
     "md5-file": "^5.0.0",
     "mime-types": "3.0.2",
     "minimist": "1.2.8",
-    "mongodb": "7.6.0",
+    "mongodb": "7.10.0",
     "multer": "2.5.0",
     "ot-json0": "1.1.0",
     "passport": "0.7.0",
