@@ -451,6 +451,43 @@ module.exports.removeAdminPermissionsFromSnapshot = async function(snapshot) {
 };
 
 /**
+ * Prepare the permissions of a snapshot that is about to become a new webstrate (through ?copy or
+ * by importing a prototype from a ZIP file or URL). The creator is granted write permissions if
+ * they don't already have them (or all permissions are cleared if the creator is anonymous), and
+ * all admin permissions are removed. Otherwise, admin entries carried over from the prototype —
+ * possibly belonging to users or login providers that don't exist on this server — would lock the
+ * creator out of deleting, restoring or managing the permissions of their own webstrate.
+ * @param  {Object} user            User object (username, provider) of the creator.
+ * @param  {string} userPermissions The creator's permissions on the source snapshot.
+ * @param  {JsonML} snapshot        ShareDB document snapshot.
+ * @return {JsonML}                 (async) ShareDB document snapshot with prepared permissions.
+ * @public
+ */
+module.exports.preparePermissionsForNewWebstrate = async function(user, userPermissions,
+	snapshot) {
+	// Permissions live in the data-auth attribute of the <html> element. A snapshot without an
+	// attributes object on it can't carry any permissions (and thus no admins), so leave it as-is.
+	if (!snapshot || !Array.isArray(snapshot.data) || snapshot.data[0] !== 'html' ||
+		!snapshot.data[1] || typeof snapshot.data[1] !== 'object' || Array.isArray(snapshot.data[1])) {
+		return snapshot;
+	}
+
+	// Note: this is a literal check for the 'w' letter on purpose. Admin permissions are stripped
+	// below, so an 'a'-only user must be granted 'rw' here to not lose access to the new webstrate
+	// — using canWrite() instead would lock them out.
+	if (typeof userPermissions !== 'string' || !userPermissions.includes('w')) {
+		if (user.username === 'anonymous' && user.provider === '') {
+			snapshot = module.exports.clearPermissionsFromSnapshot(snapshot);
+		} else {
+			snapshot = await module.exports.setUserPermissionsInSnapshot(user.username, user.provider,
+				'rw', snapshot);
+		}
+	}
+
+	return module.exports.removeAdminPermissionsFromSnapshot(snapshot);
+};
+
+/**
  * Deletes all caches for a specific webstrate.
  * @param {string} webstrateId WebstrateId.
  * @public
