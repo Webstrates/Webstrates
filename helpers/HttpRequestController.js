@@ -924,24 +924,12 @@ async function copyWebstrate(req, res, snapshot) {
 	try {
 		let webstrateId = req.query.copy || await generateWebstrateId(req);
 
-		// If user doesn't have write permissions to the docuemnt, add them if the user is logged in,
-		// otherwise just delete all permissions on the new document. Note: this is a literal check
-		// for the 'w' letter on purpose. Admin permissions are stripped from the new snapshot below
-		// (removeAdminPermissionsFromSnapshot), so an 'a'-only user must be granted 'rw' here to
-		// not lose access to their own copy — using canWrite() instead would lock them out.
-		if (!req.user.permissions.includes('w')) {
-			if (req.user.username === 'anonymous' && req.user.provider === '') {
-				snapshot = permissionManager.clearPermissionsFromSnapshot(snapshot);
-			} else {
-				snapshot = await permissionManager.setUserPermissionsInSnapshot(req.user.username,
-					req.user.provider, 'rw', snapshot);
-			}
-		}
-
-		// Remove all admin permissions from the new snapshot.
-		snapshot = await permissionManager.removeAdminPermissionsFromSnapshot(snapshot);
+		// Grant the user write permissions on the copy (if they don't have them already) and remove
+		// all admin permissions from the new snapshot.
+		snapshot = await permissionManager.preparePermissionsForNewWebstrate(req.user,
+			req.user.permissions, snapshot);
 		await documentManager.createNewDocument({ webstrateId, snapshot });
-		
+
 		// Also copy over all the assets. Note that we pass through snapshot.v, because we know this
 		// will always be set, even if no version is specified, or the user is accessing the webstrate
 		// through a tag.
@@ -1181,13 +1169,15 @@ module.exports.newWebstrateGetRequestHandler = async function(req, res) {
 				const jsonml = htmlToJsonML(body);
 				const webstrateId = req.query.id || await generateWebstrateId(req);
 				try {
-					await documentManager.createNewDocument({
-						webstrateId: webstrateId,
-						snapshot: {
-							type: 'http://sharejs.org/types/JSONv0',
-							data: jsonml
-						}
-					});
+					let snapshot = {
+						type: 'http://sharejs.org/types/JSONv0',
+						data: jsonml
+					};
+					const userPermissions = await permissionManager.getUserPermissionsFromSnapshot(
+						req.user.username, req.user.provider, snapshot);
+					snapshot = await permissionManager.preparePermissionsForNewWebstrate(req.user,
+						userPermissions, snapshot);
+					await documentManager.createNewDocument({ webstrateId, snapshot });
 				} catch (err) {
 					console.error(err);
 					return res.status(409).send(String(err));
@@ -1427,21 +1417,9 @@ async function createWebstrateFromZipFile(filePath, webstrateId, req) {
 								const userPermissions = await permissionManager
 									.getUserPermissionsFromSnapshot(req.user.username, req.user.provider,
 										snapshot);
-								// If user doesn't have write permissions to the document, add them if
-								// the user is logged in, otherwise just delete all permissions on the
-								// new document. (Note: admin permissions imply write, so a user with
-								// only "a" permissions keeps them as-is here — unlike ?copy, no admin
-								// permissions are stripped from imported documents.)
-								if (!permissionManager.canWrite(userPermissions)) {
-									if (req.user.username === 'anonymous' && req.user.provider === '') {
-										snapshot = permissionManager.clearPermissionsFromSnapshot(snapshot);
-									} else {
-										snapshot = await permissionManager
-											.setUserPermissionsInSnapshot(req.user.username, req.user.provider,
-												'rw', snapshot);
-									}
-								}
 								try {
+									snapshot = await permissionManager.preparePermissionsForNewWebstrate(
+										req.user, userPermissions, snapshot);
 									await documentManager.createNewDocument({webstrateId, snapshot});
 								} catch (err){
 									console.error(err);
